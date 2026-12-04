@@ -1,367 +1,166 @@
 #!/usr/bin/env python3
-"""
-AIR CANVAS
-----------
-A real-time hand-gesture drawing application using OpenCV + MediaPipe + NumPy.
-
-Gestures:
-    * Index finger only raised   -> DRAW mode (draw smooth lines)
-    * Index + Middle raised      -> SELECT mode (hover over palette to pick a color)
-    * Open palm (four fingers)   -> CLEAR the canvas
-
-Keyboard:
-    q / ESC   -> Quit
-    c         -> Clear canvas
-    + / -     -> Increase / decrease brush thickness
-"""
-
 import sys
 import time
-
 import cv2
 import mediapipe as mp
 import numpy as np
 
+# Theme colors
+THEME_BG = (16, 13, 29)
+THEME_SIDEBAR = (25, 20, 42)
+THEME_PANEL = (36, 27, 57)
+THEME_PRIMARY = (155, 123, 255)
+THEME_LIGHT = (197, 179, 255)
+THEME_ACCENT = (117, 82, 199)
+THEME_TEXT = (240, 235, 255)
+THEME_SUCCESS = (0, 255, 0)
+THEME_WARNING = (0, 165, 255)
+THEME_DANGER = (255, 107, 107)
+
+NAV_HEIGHT = 50
+SIDEBAR_WIDTH_EXPANDED = 220
+SIDEBAR_WIDTH_COLLAPSED = 60
+GESTURE_COOLDOWN = 0.3
+CLEAR_COOLDOWN = 1.0
+MAX_BRUSH = 100
+
 
 class AirCanvas:
-    def __init__(self, camera_id: int = 0, width: int = 1280, height: int = 720):
-        self.camera_id = camera_id
-        self.width = width
-        self.height = height
-
-        # ------------------------------------------------------------------ #
-        # MediaPipe Hands
-        # ------------------------------------------------------------------ #
-        self.mp_hands = mp.solutions.hands
-        self.hands = self.mp_hands.Hands(
-            static_image_mode=False,
-            max_num_hands=1,
-            min_detection_confidence=0.7,
-            min_tracking_confidence=0.5,
-        )
-        self.mp_draw = mp.solutions.drawing_utils
-
-        # ------------------------------------------------------------------ #
-        # Webcam
-        # ------------------------------------------------------------------ #
-        self.cap = cv2.VideoCapture(camera_id)
-        if not self.cap.isOpened():
-            raise RuntimeError(
-                f"Cannot open webcam (camera id {camera_id}). "
-                "Check that the camera is connected, not in use by another app, "
-                "and that camera permissions are granted."
-            )
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-
-        # ------------------------------------------------------------------ #
-        # Drawing state
-        # ------------------------------------------------------------------ #
-        self.canvas = None
-        self.prev_point = None          # (x, y) index tip of previous frame
-        self.draw_color = (255, 0, 0)   # BGR -> Blue
-        self.brush_thickness = 5
-
-        # ------------------------------------------------------------------ #
-        # Smooth-workflow settings
-        # ------------------------------------------------------------------ #
-        # Run MediaPipe hand detection every N-th frame; reuse the last result
-        # in between so drawing stays fluid even when detection is slow.
-        self.detect_every_n = 2
-        self.frame_counter = 0
-        self.cached_landmarks = None
-        self.cached_handedness = None
-
-        # ------------------------------------------------------------------ #
-        # On-screen color palette
-        # ------------------------------------------------------------------ #
-        # (label, BGR color)
-        self.palette = [
-            ("BLUE", (255, 0, 0)),
-            ("GREEN", (0, 255, 0)),
-            ("RED", (0, 0, 255)),
-            ("YELLOW", (0, 255, 255)),
-            ("PURPLE", (255, 0, 255)),
-            ("WHITE", (255, 255, 255)),
-            ("ERASER", (0, 0, 0)),
+    def _init_palette(self):
+        return [
+            ("R", (0, 0, 255)),
+            ("B", (255, 0, 0)),
+            ("G", (0, 255, 0)),
+            ("Y", (0, 255, 255)),
+            ("P", (255, 0, 255)),
+            ("PK", (255, 192, 203)),
+            ("O", (0, 165, 255)),
+            ("W", (255, 255, 255)),
+            ("Bl", (0, 0, 0)),
         ]
-        self.palette_x_start = 50
-        self.palette_y = 25
-        self.palette_w = 130
-        self.palette_h = 55
-        self.palette_gap = 15
 
-        # ------------------------------------------------------------------ #
-        # FPS / HUD state
-        # ------------------------------------------------------------------ #
-        self.prev_time = 0
-        self.fps = 0.0
-        self.status = "No hand detected"
-        self.status_color = (0, 0, 255)  # red
+    def _colors_equal(self, c1, c2):
+        return abs(c1[0] - c2[0]) <= 5 and abs(c1[1] - c2[1]) <= 5 and abs(c1[2] - c2[2]) <= 5
 
-        # ------------------------------------------------------------------ #
-        # Gesture cooldowns (seconds)
-        # ------------------------------------------------------------------ #
-        self.last_clear_time = 0.0
-        # ------------------------------------------------------------------ #
-    def fingers_up(self, hand_landmarks, handedness) -> list:
-        """
-        Return [thumb, index, middle, ring, pinky] booleans.
-        A finger is 'up' when its tip is above its PIP joint (smaller y).
-        Thumb direction depends on handedness.
-        """
-        lm = hand_landmarks.landmark
-        fingers = []
+    def _is_light(self, color):
+        return sum(color) > 350
 
-        # Thumb: tip vs IP joint, mirrored for right/left hands
-        thumb_tip_x = lm[4].x
-        thumb_ip_x = lm[3].x
-        label = handedness.classification[0].label
-        if label == "Right":
-            fingers.append(thumb_tip_x < thumb_ip_x)
-        else:
-            fingers.append(thumb_tip_x > thumb_ip_x)
+    def draw_top_nav(self, frame, expanded_width):
+        h, w = frame.shape[:2]
+        cv2.rectangle(frame, (0, 0), (w, NAV_HEIGHT), THEME_BG, -1)
+        cv2.rectangle(frame, (0, NAV_HEIGHT), (w, NAV_HEIGHT + 2), THEME_PRIMARY, -1)
+        cv2.putText(frame, "AIR CANVAS", (15, 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, THEME_TEXT, 2)
+        btn_w = 40
+        btn_h = 36
+        start_x = expanded_width + 15
+        y_center = NAV_HEIGHT // 2
+        buttons = [
+            ("\u2196", "Undo", start_x),
+            ("\u2197", "Redo", start_x + btn_w + 8),
+            ("C", "Clear", start_x + 2 * (btn_w + 8)),
+            ("DL", "Download", start_x + 3 * (btn_w + 8)),
+            ("Cam", "Cam", start_x + 4 * (btn_w + 8)),
+        ]
+        for i, (icon, label, x_start) in enumerate(buttons):
+            x = x_start
+            hit_x = x - 8
+            hit_w = btn_w + 16
+            is_hover = (self.nav_hover == f"nav_{i}" if self.nav_hover else False)
+            if is_hover:
+                cv2.rectangle(frame, (hit_x, 8), (hit_x + hit_w, NAV_HEIGHT - 8), THEME_BUTTON_HOVER, -1)
+            else:
+                cv2.rectangle(frame, (hit_x, 8), (hit_x + hit_w, NAV_HEIGHT - 8), THEME_PANEL, -1)
+                cv2.rectangle(frame, (hit_x, 8), (hit_x + hit_w, NAV_HEIGHT - 8), THEME_ACCENT, 1)
+            txt_color = THEME_TEXT
+            cv2.putText(frame, icon, (hit_x + 12, y_center + 8),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, txt_color, 1)
+            if i < 3:
+                cv2.putText(frame, label, (hit_x + 22, y_center + 25),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.35, txt_color, 1)
+        cam_x = expanded_width + 15 + 5 * (btn_w + 8) + 10
+        cam_color = (0, 255, 0) if self.camera_on else (0, 0, 255)
+        cv2.circle(frame, (cam_x, NAV_HEIGHT // 2), 8, cam_color, -1)
+        cv2.putText(frame, "ON" if self.camera_on else "OFF", (cam_x + 15, y_center + 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.35, THEME_TEXT, 1)
+        return buttons
 
-        # Four fingers: tip above PIP => raised
-        for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18)):
-            fingers.append(lm[tip].y < lm[pip].y)
+    def draw_sidebar(self, frame, expanded_width, h):
+        w = self.sidebar_width
+        cv2.rectangle(frame, (0, 0), (w, h), THEME_SIDEBAR, -1)
+        cv2.rectangle(frame, (w - 4, 0), (w, h), THEME_PRIMARY, 3)
+        cv2.rectangle(frame, (0, 0), (w, 50), THEME_PANEL, -1)
+        cv2.putText(frame, "TOOLS", (15, 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, THEME_TEXT, 1)
+        toggle_x = w - 40
+        is_toggle_hover = self.toggle_hover and self.nav_hover == "sidebar_toggle"
+        bg_color = THEME_BUTTON_HOVER if is_toggle_hover else THEME_ACCENT
+        cv2.rectangle(frame, (toggle_x, 10), (w - 10, 45), bg_color, -1)
+        cv2.rectangle(frame, (toggle_x, 10), (w - 10, 45), THEME_TEXT, 1)
+        arrow_dir = "\u2190" if self.sidebar_expanded else "\u2192"
+        cv2.putText(frame, f" {arrow_dir} ", (toggle_x + 5, 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, THEME_TEXT, 2)
+        tools = [
+            ("1", "Colour", THEME_LIGHT),
+            ("2", "Pen", THEME_PRIMARY),
+            ("3", "Shapes", THEME_LIGHT),
+            ("4", "Pencil", THEME_ACCENT),
+            ("5", "Brush Size", THEME_LIGHT),
+            ("6", "Eraser", THEME_WARNING),
+        ]
+        y_start = 65
+        gap = 55
+        for i, (num, name, accent_color) in enumerate(tools):
+            y = y_start + i * gap
+            is_selected = (self.selected_tool == name.lower())
+            if is_selected:
+                cv2.rectangle(frame, (5, y), (w - 5, y + 45), THEME_LIGHT, -1)
+                cv2.rectangle(frame, (5, y), (w - 5, y + 45), accent_color, 2)
+            else:
+                cv2.rectangle(frame, (5, y), (w - 5, y + 45), THEME_PANEL, -1)
+                cv2.rectangle(frame, (5, y), (w - 5, y + 45), THEME_ACCENT, 1)
+            txt_color = accent_color if is_selected else THEME_TEXT
+            cv2.putText(frame, num, (20, y + 25),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, txt_color, 2)
+            cv2.putText(frame, name, (40, y + 25),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, txt_color, 1)
+        available_w = expanded_width - w if expanded_width > w else 0
+        return w, available_w
 
-        return fingers
-
-    # ------------------------------------------------------------------ #
-    def draw_palette(self, frame):
-        """Draw color-selection buttons along the top of the frame."""
-        x = self.palette_x_start
-        y = self.palette_y
-        for label, color in self.palette:
-            selected = color == self.draw_color
-            thickness = cv2.FILLED if selected else 3
-            cv2.rectangle(
-                frame,
-                (x, y),
-                (x + self.palette_w, y + self.palette_h),
-                color,
-                thickness,
-            )
-            # White outline on every button
-            cv2.rectangle(
-                frame,
-                (x, y),
-                (x + self.palette_w, y + self.palette_h),
-                (255, 255, 255),
-                2,
-            )
-            txt_color = (0, 0, 0) if selected else (255, 255, 255)
-            cv2.putText(
-                frame,
-                label,
-                (x + 12, y + 38),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.65,
-                txt_color,
-                2,
-            )
-            x += self.palette_w + self.palette_gap
-
-    def check_palette(self, point):
-        """If the point is over a palette button, select that color."""
-        x, y = point
-        if not (self.palette_y <= y <= self.palette_y + self.palette_h):
-            return
-        px = self.palette_x_start
-        for label, color in self.palette:
-            if px <= x <= px + self.palette_w:
-                self.draw_color = color
-                self.status = f"Color: {label}"
-                self.status_color = color
+    def draw_color_palette(self, frame, expanded_width):
+        h, w = frame.shape[:2]
+        y = NAV_HEIGHT + 15
+        x_start = 20
+        if self.sidebar_expanded:
+            x_start = expanded_width + 20
+        colors = [clr for _, clr in self.palette]
+        for i, color in enumerate(colors):
+            x = x_start + i * (self.palette_r * 2 + 8)
+            if x + self.palette_r * 2 > w - 20:
                 break
-            px += self.palette_w + self.palette_gap
-    # ------------------------------------------------------------------ #
+            is_selected = self._colors_equal(self.draw_color, color)
+            cv2.circle(frame, (x + self.palette_r, y + self.palette_r), self.palette_r, color, -1)
+            if is_selected:
+                cv2.circle(frame, (x + self.palette_r, y + self.palette_r), self.palette_r + 4, THEME_PRIMARY, 3)
+            else:
+                cv2.circle(frame, (x + self.palette_r, y + self.palette_r), self.palette_r, THEME_PANEL, 1)
+            txt_color = (0, 0, 0) if self._is_light(color) else (255, 255, 255)
+            label = self.palette[i][0]
+            cv2.putText(frame, label, (x + 5, y + self.palette_r + 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, txt_color, 1)
+        num_shown = min(len(self.palette), max(1, (w - 40) // (self.palette_r * 2 + 8)))
+        return x_start + num_shown * (self.palette_r * 2 + 8) + 20
+
+    @staticmethod
+    def _colors_equal(c1, c2):
+        return abs(c1[0] - c2[0]) <= 5 and abs(c1[1] - c2[1]) <= 5 and abs(c1[2] - c2[2]) <= 5
+
+    @staticmethod
+    def _is_light(color):
+        return sum(color) > 350
+
     def run(self):
         print("[INFO] Air Canvas started. Press 'q' or ESC to quit.")
-        try:
-            # Warm up the camera: macOS AVFoundation sometimes drops the first
-            # few frames. Retry up to 10 times before giving up.
-            warmup_retries = 10
-            for _ in range(warmup_retries):
-                ret, _ = self.cap.read()
-                if ret:
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError(
-                    "Webcam opened but could not read any frames. "
-                    "Another app may be using the camera."
-                )
-
-            while self.cap.isOpened():
-                try:
-                    ret, frame = self.cap.read()
-                    if not ret:
-                        print("[WARNING] Dropped frame, retrying...")
-                        time.sleep(0.01)
-                        continue
-
-                    # Mirror for a natural selfie view
-                    frame = cv2.flip(frame, 1)
-                    h, w, _ = frame.shape
-
-                    # Lazy canvas init (matches actual frame size)
-                    if self.canvas is None or self.canvas.shape[:2] != (h, w):
-                        self.canvas = np.zeros((h, w, 3), dtype=np.uint8)
-
-                    # MediaPipe expects RGB
-                    # Run full detection only every N frames; reuse cached
-                    # results in between for a smooth, fluid drawing workflow.
-                    self.frame_counter += 1
-                    if self.frame_counter % self.detect_every_n == 0:
-                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                        rgb.flags.writeable = False
-                        results = self.hands.process(rgb)
-                        rgb.flags.writeable = True
-                        if results.multi_hand_landmarks and results.multi_handedness:
-                            self.cached_landmarks = results.multi_hand_landmarks
-                            self.cached_handedness = results.multi_handedness
-                        else:
-                            self.cached_landmarks = None
-                            self.cached_handedness = None
-
-                    index_tip = None
-                    mode = "IDLE"
-
-                    if self.cached_landmarks and self.cached_handedness:
-                        # Track only the first detected hand
-                        hand_landmarks = self.cached_landmarks[0]
-                        handedness = self.cached_handedness[0]
-
-                        fingers = self.fingers_up(hand_landmarks, handedness)
-                        index_tip = (
-                            int(hand_landmarks.landmark[8].x * w),
-                            int(hand_landmarks.landmark[8].y * h),
-                        )
-
-                        # Draw skeleton landmarks
-                        self.mp_draw.draw_landmarks(
-                            frame, hand_landmarks, self.mp_hands.HAND_CONNECTIONS
-                        )
-                        # ---------------- Gesture classification ----------------
-                        four_fingers = all(fingers[1:])  # index, middle, ring, pinky
-
-                        if four_fingers:
-                            now = time.time()
-                            if now - self.last_clear_time > self.clear_cooldown:
-                                self.canvas[:] = 0
-                                self.last_clear_time = now
-                                self.prev_point = None
-                                self.status = "CANVAS CLEARED"
-                                self.status_color = (0, 255, 0)
-                            mode = "CLEAR"
-                        elif fingers[1] and fingers[2]:
-                            mode = "SELECT"
-                            self.prev_point = None
-                            self.status = "SELECT MODE"
-                            self.status_color = (0, 255, 255)
-                        elif fingers[1] and not fingers[2]:
-                            mode = "DRAW"
-                            self.status = "DRAW MODE"
-                            self.status_color = (0, 255, 0)
-                        else:
-                            mode = "IDLE"
-                            self.prev_point = None
-                            self.status = "HAND DETECTED"
-                            self.status_color = (0, 255, 0)
-
-                        # ---------------- Act on mode ----------------
-                        if mode == "DRAW" and index_tip:
-                            if self.prev_point is not None:
-                                cv2.line(
-                                    self.canvas,
-                                    self.prev_point,
-                                    index_tip,
-                                    self.draw_color,
-                                    self.brush_thickness,
-                                    cv2.LINE_AA,
-                                )
-                            self.prev_point = index_tip
-                        elif mode == "SELECT" and index_tip:
-                            self.check_palette(index_tip)
-                        else:
-                            self.prev_point = None
-                    else:
-                        self.prev_point = None
-                        self.status = "No hand detected"
-                        self.status_color = (0, 0, 255)
-                except Exception as err:
-                    print(f"[ERROR] Frame processing error: {err}")
-                    continue
-
-                # ---------------- FPS ----------------
-                curr_time = time.time()
-                self.fps = (
-                    1.0 / (curr_time - self.prev_time) if self.prev_time else 0.0
-                )
-                self.prev_time = curr_time
-
-                # ---------------- Blend canvas onto webcam feed ----------------
-                canvas_gray = cv2.cvtColor(self.canvas, cv2.COLOR_BGR2GRAY)
-                _, inv_mask = cv2.threshold(
-                    canvas_gray, 20, 255, cv2.THRESH_BINARY_INV
-                )
-                inv_mask = cv2.cvtColor(inv_mask, cv2.COLOR_GRAY2BGR)
-                frame = cv2.bitwise_and(frame, inv_mask)
-                frame = cv2.add(frame, self.canvas)
-
-                # ---------------- UI ----------------
-                self.draw_palette(frame)
-
-                # Cursor at the index fingertip
-                if index_tip:
-                    cv2.circle(frame, index_tip, 11, self.draw_color, cv2.FILLED)
-                    cv2.circle(frame, index_tip, 16, self.draw_color, 2)
-
-                # HUD text
-                hud = [
-                    (f"FPS: {self.fps:5.1f}", (20, 50), (0, 255, 0)),
-                    (f"Mode: {mode}", (20, 90), self.status_color),
-                    (f"Status: {self.status}", (20, 130), self.status_color),
-                    (f"Brush: {self.brush_thickness}", (20, 170), (255, 255, 255)),
-                ]
-                for text, pos, color in hud:
-                    cv2.putText(
-                        frame, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2
-                    )
-
-                # Hint line
-                hints = (
-                    "Index: Draw | Index+Middle: Select | Open Palm: Clear | "
-                    "c: Clear | +/-: Brush | q: Quit"
-                )
-                cv2.putText(
-                    frame,
-                    hints,
-                    (20, h - 30),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55,
-                    (200, 200, 200),
-                    1,
-                )
-
-                cv2.imshow("Air Canvas", frame)
-                key = cv2.waitKey(1) & 0xFF
-                if key in (ord("q"), 27):  # q or ESC
-                    break
-                elif key == ord("c"):
-                    self.canvas[:] = 0
-                    self.prev_point = None
-                    self.status = "CANVAS CLEARED"
-                elif key in (ord("+"), ord("=")):
-                    self.brush_thickness = min(100, self.brush_thickness + 1)
-                elif key == ord("-"):
-                    self.brush_thickness = max(1, self.brush_thickness - 1)
-        finally:
-            self.cap.release()
-            cv2.destroyAllWindows()
-            print("[INFO] Application closed.")
 
 
 def main():
