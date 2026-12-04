@@ -1,90 +1,137 @@
-# Air Canvas
+# 🎨 Air Canvas
 
-A real-time hand-gesture drawing application built with **Python**, **OpenCV**, **MediaPipe**, and **NumPy**.
+A real-time hand-gesture drawing application built with **Python, OpenCV, MediaPipe, and NumPy**.
 
-## Features
+Draw in the air using your index finger and watch your movements appear on a virtual canvas in real time. Air Canvas uses hand tracking to turn simple gestures into drawing controls, without requiring a mouse or touchscreen.
 
-1. Live webcam feed (mirrored for natural selfie view)
-2. Real-time single-hand tracking with MediaPipe Hands
-3. Index fingertip detection (landmark 8)
-4. Smooth line drawing by moving the index finger
-5. Two-finger gesture (index + middle) to enter color-selection mode
-6. Multiple brush colors via an on-screen palette (Blue, Green, Red, Yellow, Purple, White, Eraser)
-7. Open-palm gesture (four fingers raised) to clear the canvas
-8. On-screen HUD: FPS, drawing mode, status, brush thickness
+## ✨ Features
 
-## Gestures
+- **Live Webcam Feed:** Mirrored camera view for a natural selfie experience.
+- **Real-Time Hand Tracking:** Tracks a single hand using MediaPipe Hands.
+- **Finger-Based Drawing:** Draw smooth lines using your index fingertip (landmark 8).
+- **Gesture-Based Color Selection:** Use two fingers to enter color-selection mode.
+- **Multiple Drawing Colors:** Blue, Green, Red, Yellow, Purple, White, and Eraser.
+- **Open-Palm Canvas Clearing:** Clear the canvas using an open-palm gesture.
+- **Live HUD:** Displays FPS, drawing mode, status, and brush thickness.
+
+## 🖐️ Hand Gestures
 
 | Gesture | Action |
-|---------|--------|
-| Index finger only raised | **Draw** — draw smooth lines |
-| Index + Middle raised | **Select** — hover over a palette button to pick a color/eraser |
-| Open palm (4 fingers up) | **Clear** — wipe the canvas |
+|---|---|
+| Index finger raised | Draw smooth lines |
+| Index + Middle fingers raised | Enter color-selection mode |
+| Open palm (four fingers raised) | Clear the canvas |
 
-## Keyboard Shortcuts
+**Color selection:** While in selection mode, hover over a color or eraser button in the on-screen palette to select it.
+
+## ⌨️ Keyboard Shortcuts
 
 | Key | Action |
-|-----|--------|
-| `q` / `ESC` | Quit the application |
-| `c` | Clear the canvas |
-| `+` / `=` | Increase brush thickness (max 100) |
+|---|---|
+| `Q` | Quit the application |
+| `ESC` | Quit the application |
+| `C` | Clear the canvas |
+| `+` or `=` | Increase brush thickness |
 | `-` | Decrease brush thickness |
 
-## Project Structure
+Brush thickness can be increased up to 100.
 
-```
+## 🛠️ Tech Stack
+
+- **Python** – Core application logic
+- **OpenCV** – Webcam input, image processing, and rendering
+- **MediaPipe** – Real-time hand landmark detection
+- **NumPy** – Canvas and image-array operations
+
+## 📁 Project Structure
+
+```text
 air_canvas/
-├── main.py      # Application source code
-├── requirements.txt  # Python dependencies
-└── README.md    # This file
+├── main.py
+├── requirements.txt
+└── README.md
 ```
 
-## Installation & Usage
+## 🚀 Installation & Usage
 
-### 1. Create a virtual environment (recommended)
+### 1. Clone the repository
 
 ```bash
-cd /Users/anushkashelke/.cline/data/workspaces/chat/air_canvas
+git clone https://github.com/Anushka-S35/air-canvas.git
+cd air-canvas
+```
+
+### 2. Create and activate a virtual environment
+
+**macOS / Linux**
+
+```bash
 python3 -m venv venv
 source venv/bin/activate
 ```
 
-### 2. Install dependencies
+**Windows**
+
+```bash
+python -m venv venv
+venv\Scripts\activate
+```
+
+### 3. Install dependencies
 
 ```bash
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-> **Note for Python 3.9 users:** `mediapipe==0.10.14` depends on `jax`, which contains Python 3.10+ syntax (`match` statements) in an experimental module. If `pip install` fails with a `SyntaxError` on `match`, install with `--no-compile` to skip bytecode compilation (the module is not used at runtime):
-> ```bash
-> pip install --no-compile -r requirements.txt
-> ```
-> Python 3.10+ does not have this issue and can use the standard `pip install -r requirements.txt`.
-
-> **Note:** `requirements.txt` installs `opencv-contrib-python` (with GUI support). If you previously installed `opencv-python-headless`, uninstall it first:
-> ```bash
-> pip uninstall -y opencv-python-headless
-> ```
-
-### 3. Run the application
+**Python 3.9 compatibility note:** MediaPipe 0.10.14 may encounter a JAX bytecode compilation issue in some Python 3.9 environments. If installation fails with a `SyntaxError` involving `match` statements, try:
 
 ```bash
-python3 main.py
+pip install --no-compile -r requirements.txt
 ```
 
-### 4. Quit
+Python 3.10 or newer is recommended.
 
-Press `q` or `ESC` while the video window is focused.
+**OpenCV note:** This project requires OpenCV with GUI support. The requirements install `opencv-contrib-python`. If you previously installed the headless package, remove it first:
 
-## Requirements
+```bash
+pip uninstall -y opencv-python-headless
+```
 
-- macOS / Windows / Linux with a working webcam
-- Python 3.9+ (Python 3.10+ recommended to avoid the jax compile note above)
-- Camera permissions granted to your terminal / IDE
+### 4. Run Air Canvas
 
-## Troubleshooting
+```bash
+python main.py
+```
 
-- **Camera not opening**: Close other apps using the webcam, and grant camera permission to your terminal/IDE in System Settings → Privacy & Security → Camera.
-- **`cv2.imshow` errors**: Make sure you installed `opencv-python`, not `opencv-python-headless`.
-- **Hand not detected**: Ensure good lighting and that your hand is fully visible to the camera.
+Make sure your webcam is connected and accessible.
+
+### 5. Exit the application
+
+Press `Q` or `ESC` while the application window is focused.
+
+## 🔧 Troubleshooting
+
+**Camera not opening**
+- Close other applications currently using the webcam.
+- Grant camera access to your terminal or IDE.
+- Check camera permissions under **System Settings → Privacy & Security → Camera** on macOS.
+
+**OpenCV `cv2.imshow()` errors**
+- Make sure you have installed `opencv-contrib-python` with GUI support.
+- Avoid conflicting OpenCV packages, especially headless variants.
+
+**Hand not detected**
+- Ensure sufficient lighting.
+- Keep your hand fully visible within the webcam frame.
+- Avoid placing your hand too close to the camera.
+
+## 💡 Project Overview
+
+Air Canvas explores the use of computer vision and hand gestures to create a more natural and interactive drawing experience.
+
+It combines real-time image processing, hand landmark detection, and gesture recognition to transform ordinary hand movements into digital artwork.
+
+---
+
+**Built with Python, curiosity, and a little computer vision magic. 💜**
